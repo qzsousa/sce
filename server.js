@@ -2159,6 +2159,41 @@ app.get('/api/testar-leitura-equipamentos', exigirDiagnostico, asyncHandler(asyn
 // ============================================================
 app.get('/health', (req, res) => res.json(standardResponse(true, { status: 'ok', timestamp: new Date().toISOString() })));
 
+// Resumo PÚBLICO do inventário para a landing page do portal. Só totais
+// agregados — nenhum patrimônio, série, unidade ou responsável individual.
+// Lê do cache de `getAllEquipamentos()`: abrir a landing não custa egress.
+app.get('/api/publico/resumo-equipamentos', asyncHandler(async (req, res) => {
+  const [todos, indice] = await Promise.all([getAllEquipamentos(), indiceUnidades()]);
+  const porStatus = {};
+  const porCategoria = {};
+  const unidades = new Set();
+  let total = 0;
+
+  for (const eq of todos) {
+    if (eq.status === 'Removido') continue;
+    total += 1;
+    const status = eq.status || 'Sem status';
+    porStatus[status] = (porStatus[status] || 0) + 1;
+    const categoria = String(eq.categoria || '').trim() || 'Outros';
+    porCategoria[categoria] = (porCategoria[categoria] || 0) + 1;
+    if (eq.unidade) unidades.add(indice.agrupar(eq.unidade));
+  }
+
+  const categorias = Object.entries(porCategoria)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([nome, quantidade]) => ({ nome, quantidade }));
+
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json(standardResponse(true, {
+    total,
+    porStatus,
+    categorias,
+    unidades: unidades.size,
+    atualizadoEm: new Date(cacheEquipamentos.em || Date.now()).toISOString(),
+  }));
+}));
+
 // ============================================================
 // ROTAS ADICIONAIS PARA FRONT-END
 // ============================================================
