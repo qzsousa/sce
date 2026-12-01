@@ -211,35 +211,47 @@ async function findUsuarioByEmail(email) {
   };
 }
 
-// Busca um usuário no Supabase Auth pelo e-mail (admin API)
+// Busca um usuário no Supabase Auth pelo e-mail (admin API).
+// O supabase-js v2 não tem `getUserByEmail`; é preciso paginar `listUsers`.
 async function findAuthUserByEmail(email) {
-  try {
-    const { data, error } = await supabaseAdmin.auth.admin.getUserByEmail(String(email).trim().toLowerCase());
-    if (error) return null;
-    return data?.user || null;
-  } catch {
-    return null;
+  const alvo = String(email || '').trim().toLowerCase();
+  const perPage = 1000;
+  for (let page = 1; page <= 50; page++) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
+    if (error) throw new Error(`Erro ao buscar usuário no Auth: ${error.message}`);
+    const users = data?.users || [];
+    const achado = users.find(u => String(u.email || '').toLowerCase() === alvo);
+    if (achado) return achado;
+    if (users.length < perPage) break;
   }
+  return null;
 }
 
-// Cria ou atualiza o usuário no Supabase Auth com a senha informada
+// Cria ou atualiza o usuário no Supabase Auth com a senha informada.
+// Tenta criar primeiro (caso comum no fallback de login); se o e-mail já
+// existir no Auth, localiza o id e atualiza a senha.
 async function upsertAuthUser(email, password, usuario) {
-  const existing = await findAuthUserByEmail(email);
-  if (existing) {
-    const { error } = await supabaseAdmin.auth.admin.updateUserById(existing.id, {
-      password,
-      email_confirm: true,
-    });
-    if (error) throw new Error(error.message);
-  } else {
-    const { error } = await supabaseAdmin.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: { nome: usuario.nome, nivel: usuario.nivel, filial: usuario.filial },
-    });
-    if (error) throw new Error(error.message);
-  }
+  const emailNorm = String(email || '').trim().toLowerCase();
+  const { error: createError } = await supabaseAdmin.auth.admin.createUser({
+    email: emailNorm,
+    password,
+    email_confirm: true,
+    user_metadata: { nome: usuario.nome, nivel: usuario.nivel, filial: usuario.filial },
+  });
+  if (!createError) return;
+
+  const jaExiste = createError.code === 'email_exists'
+    || /already (been )?registered|already exists/i.test(createError.message || '');
+  if (!jaExiste) throw new Error(createError.message);
+
+  const existing = await findAuthUserByEmail(emailNorm);
+  if (!existing) throw new Error('Usuário existe no Auth mas não foi localizado.');
+
+  const { error } = await supabaseAdmin.auth.admin.updateUserById(existing.id, {
+    password,
+    email_confirm: true,
+  });
+  if (error) throw new Error(error.message);
 }
 
 // Marca/desmarca a flag senha_definida no usuário
