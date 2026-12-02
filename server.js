@@ -1108,6 +1108,7 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
   const categoria = String(req.query.categoria || '').trim();
   const marca = String(req.query.marca || '').trim();
   const modelo = String(req.query.modelo || '').trim();
+  const id = String(req.query.id || '').trim();
 
   const colunasOrdem = {
     modelo: 'modelo',
@@ -1133,6 +1134,7 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
     if (categoria) query = query.eq('categoria', categoria);
     if (marca) query = query.eq('marca', marca);
     if (modelo) query = query.eq('modelo', modelo);
+    if (id) query = query.eq('id', id);
     if (busca) {
       // Valor interpolado num filtro PostgREST: precisa ser escapado. Com a
       // busca crua, `busca = "x,unidade.eq.EscolaSecreta"` injetava um filtro
