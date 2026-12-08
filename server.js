@@ -1108,6 +1108,7 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
   const categoria = String(req.query.categoria || '').trim();
   const marca = String(req.query.marca || '').trim();
   const modelo = String(req.query.modelo || '').trim();
+  const id = String(req.query.id || '').trim();
 
   const colunasOrdem = {
     modelo: 'modelo',
@@ -1133,6 +1134,7 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
     if (categoria) query = query.eq('categoria', categoria);
     if (marca) query = query.eq('marca', marca);
     if (modelo) query = query.eq('modelo', modelo);
+    if (id) query = query.eq('id', id);
     if (busca) {
       // Valor interpolado num filtro PostgREST: precisa ser escapado. Com a
       // busca crua, `busca = "x,unidade.eq.EscolaSecreta"` injetava um filtro
@@ -2170,6 +2172,41 @@ app.get('/api/testar-leitura-equipamentos', exigirDiagnostico, asyncHandler(asyn
 // HEALTH CHECK
 // ============================================================
 app.get('/health', (req, res) => res.json(standardResponse(true, { status: 'ok', timestamp: new Date().toISOString() })));
+
+// Resumo PÚBLICO do inventário para a landing page do portal. Só totais
+// agregados — nenhum patrimônio, série, unidade ou responsável individual.
+// Lê do cache de `getAllEquipamentos()`: abrir a landing não custa egress.
+app.get('/api/publico/resumo-equipamentos', asyncHandler(async (req, res) => {
+  const [todos, indice] = await Promise.all([getAllEquipamentos(), indiceUnidades()]);
+  const porStatus = {};
+  const porCategoria = {};
+  const unidades = new Set();
+  let total = 0;
+
+  for (const eq of todos) {
+    if (eq.status === 'Removido') continue;
+    total += 1;
+    const status = eq.status || 'Sem status';
+    porStatus[status] = (porStatus[status] || 0) + 1;
+    const categoria = String(eq.categoria || '').trim() || 'Outros';
+    porCategoria[categoria] = (porCategoria[categoria] || 0) + 1;
+    if (eq.unidade) unidades.add(indice.agrupar(eq.unidade));
+  }
+
+  const categorias = Object.entries(porCategoria)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([nome, quantidade]) => ({ nome, quantidade }));
+
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json(standardResponse(true, {
+    total,
+    porStatus,
+    categorias,
+    unidades: unidades.size,
+    atualizadoEm: new Date(cacheEquipamentos.em || Date.now()).toISOString(),
+  }));
+}));
 
 // ============================================================
 // ROTAS ADICIONAIS PARA FRONT-END
