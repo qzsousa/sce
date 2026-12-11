@@ -52,3 +52,10 @@ CREATE INDEX IF NOT EXISTS idx_inventario_itens_cie ON inventario_itens(cie);
 
 ALTER TABLE inventario_itens ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON inventario_itens FROM anon, authenticated;
+
+-- O que o portal mostra no modo inventário: só a aba de hardware. As demais
+-- abas (TVs, rede, recarga) ficam guardadas na tabela.
+CREATE OR REPLACE VIEW inventario_hardware WITH (security_invoker = true) AS
+  SELECT * FROM inventario_itens WHERE aba = 'Equipamentos de Hardware';
+
+REVOKE ALL ON inventario_hardware FROM anon, authenticated;

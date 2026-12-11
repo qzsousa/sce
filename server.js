@@ -48,7 +48,7 @@ const asyncHandler = (fn) => (req, res, next) =>
 // tabela do inventário de TI por escola. A escrita é sempre em `equipamentos`,
 // por isso o modo inventário é somente leitura.
 const FONTE_INVENTARIO = 'inventario';
-const TABELA_POR_FONTE = { sce: 'equipamentos', [FONTE_INVENTARIO]: 'inventario_itens' };
+const TABELA_POR_FONTE = { sce: 'equipamentos', [FONTE_INVENTARIO]: 'inventario_hardware' };
 const fonteDe = (req) => (String(req.query.fonte || '').trim() === FONTE_INVENTARIO ? FONTE_INVENTARIO : 'sce');
 const tabelaDe = (req) => TABELA_POR_FONTE[fonteDe(req)];
 
@@ -317,7 +317,7 @@ async function criarSessaoLogin(usuario) {
 const TTL_CACHE_EQUIPAMENTOS_MS = 5 * 60 * 1000;
 const cachesEquipamentos = {
   equipamentos: { em: 0, dados: null, promessa: null },
-  inventario_itens: { em: 0, dados: null, promessa: null },
+  inventario_hardware: { em: 0, dados: null, promessa: null },
 };
 
 /** Invalida o cache. Chamar após QUALQUER escrita em `equipamentos`. */
@@ -386,7 +386,7 @@ const TTL_INDICE_UNIDADES_MS = 5 * 60 * 1000;
 let cacheIndiceUnidades = { em: 0, indice: null };
 const cachesGrafiasUnidade = {
   equipamentos: { em: 0, dados: null },
-  inventario_itens: { em: 0, dados: null },
+  inventario_hardware: { em: 0, dados: null },
 };
 
 /** Índice oficial (nomes de `filiais`) com cache curto — a lista muda pouco. */
