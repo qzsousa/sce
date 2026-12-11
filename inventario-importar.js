@@ -11,12 +11,17 @@
  * USO:  node inventario-importar.js <caminho/inventario-itens.json>
  */
 import { readFileSync } from 'fs';
-import { supabaseInventario as supabase } from './supabaseService.js';
+import { createClient } from '@supabase/supabase-js';
+import 'dotenv/config';
 
-if (!supabase) {
+const { INVENTARIO_SUPABASE_URL, INVENTARIO_SUPABASE_SERVICE_ROLE_KEY } = process.env;
+if (!INVENTARIO_SUPABASE_URL || !INVENTARIO_SUPABASE_SERVICE_ROLE_KEY) {
   console.error('Configure INVENTARIO_SUPABASE_URL e INVENTARIO_SUPABASE_SERVICE_ROLE_KEY no .env.');
   process.exit(1);
 }
+const supabase = createClient(INVENTARIO_SUPABASE_URL, INVENTARIO_SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+});
 
 const STATUS = {
   'disponivel': 'Disponível',
