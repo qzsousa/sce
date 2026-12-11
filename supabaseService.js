@@ -14,6 +14,15 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
+// Projeto separado do inventário de TI por escola (`?fonte=inventario`).
+// Opcional: sem as variáveis, o modo inventário responde erro e o resto segue.
+const { INVENTARIO_SUPABASE_URL, INVENTARIO_SUPABASE_SERVICE_ROLE_KEY } = process.env;
+export const supabaseInventario = INVENTARIO_SUPABASE_URL && INVENTARIO_SUPABASE_SERVICE_ROLE_KEY
+  ? createClient(INVENTARIO_SUPABASE_URL, INVENTARIO_SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    })
+  : null;
+
 // ============================================================
 // MAPEAMENTO DE TABELAS (igual ao googleSheetsService)
 // ============================================================
