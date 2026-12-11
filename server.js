@@ -44,6 +44,19 @@ const standardResponse = (success, data = null, error = null) => ({
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 
+// Fonte dos dados de leitura: `?fonte=inventario` troca `equipamentos` pela
+// tabela do inventário de TI por escola. A escrita é sempre em `equipamentos`,
+// por isso o modo inventário é somente leitura.
+const FONTE_INVENTARIO = 'inventario';
+const TABELA_POR_FONTE = { sce: 'equipamentos', [FONTE_INVENTARIO]: 'inventario_itens' };
+const fonteDe = (req) => (String(req.query.fonte || '').trim() === FONTE_INVENTARIO ? FONTE_INVENTARIO : 'sce');
+const tabelaDe = (req) => TABELA_POR_FONTE[fonteDe(req)];
+
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.path === '/api/exportar-pdf' || fonteDe(req) !== FONTE_INVENTARIO) return next();
+  res.status(409).json(standardResponse(false, null, 'Modo inventário é somente leitura.'));
+});
+
 /**
  * Leitor de equipamento injetado em `security.js` (evita import circular com
  * `supabaseService.js`, que é importado por `server.js`).
@@ -302,24 +315,28 @@ async function criarSessaoLogin(usuario) {
 // 60 s: curto o bastante para o TTL nunca ser notado, longo o bastante para
 // absorver as várias rotas que disparam em paralelo num mesmo carregamento.
 const TTL_CACHE_EQUIPAMENTOS_MS = 5 * 60 * 1000;
-let cacheEquipamentos = { em: 0, dados: null, promessa: null };
+const cachesEquipamentos = {
+  equipamentos: { em: 0, dados: null, promessa: null },
+  inventario_itens: { em: 0, dados: null, promessa: null },
+};
 
 /** Invalida o cache. Chamar após QUALQUER escrita em `equipamentos`. */
 function invalidarCacheEquipamentos() {
-  cacheEquipamentos = { em: 0, dados: null, promessa: null };
+  cachesEquipamentos.equipamentos = { em: 0, dados: null, promessa: null };
 }
 
 /** Leitura crua da tabela inteira, sem cache — usar dentro de getAllEquipamentos. */
-async function buscarTodosEquipamentos() {
+async function buscarTodosEquipamentos(tabela) {
   // PostgREST limita a 1000 linhas por requisição; paginamos em blocos para ler tudo.
   const BLOCO = 1000;
   const todos = [];
   let offset = 0;
   while (true) {
     const { data, error } = await sheets.supabase
-      .from('equipamentos')
+      .from(tabela)
       .select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url')
       .order('data_cadastro', { ascending: false })
+      .order('id')
       .range(offset, offset + BLOCO - 1);
     if (error) throw new Error(`Erro ao buscar equipamentos: ${error.message}`);
     todos.push(...(data || []));
@@ -329,9 +346,9 @@ async function buscarTodosEquipamentos() {
   return todos.map(item => toCamelCase(item));
 }
 
-async function getAllEquipamentos() {
+async function getAllEquipamentos(tabela = 'equipamentos') {
   const agora = Date.now();
-  const cache = cacheEquipamentos;
+  const cache = cachesEquipamentos[tabela];
 
   if (cache.dados && agora - cache.em < TTL_CACHE_EQUIPAMENTOS_MS) {
     return cache.dados;
@@ -342,15 +359,15 @@ async function getAllEquipamentos() {
   // inteira — que é exatamente o que o cache existe para evitar.
   if (cache.promessa) return cache.promessa;
 
-  cache.promessa = buscarTodosEquipamentos()
+  cache.promessa = buscarTodosEquipamentos(tabela)
     .then((dados) => {
-      cacheEquipamentos = { em: Date.now(), dados, promessa: null };
+      cachesEquipamentos[tabela] = { em: Date.now(), dados, promessa: null };
       return dados;
     })
     .catch((err) => {
       // Falha não pode virar cache: devolve ao estado limpo para a próxima
       // requisição tentar de novo.
-      cacheEquipamentos = { em: 0, dados: null, promessa: null };
+      cachesEquipamentos[tabela] = { em: 0, dados: null, promessa: null };
       throw err;
     });
 
@@ -367,7 +384,10 @@ async function getAllEquipamentos() {
 // ============================================================
 const TTL_INDICE_UNIDADES_MS = 5 * 60 * 1000;
 let cacheIndiceUnidades = { em: 0, indice: null };
-let cacheGrafiasUnidade = { em: 0, dados: null };
+const cachesGrafiasUnidade = {
+  equipamentos: { em: 0, dados: null },
+  inventario_itens: { em: 0, dados: null },
+};
 
 /** Índice oficial (nomes de `filiais`) com cache curto — a lista muda pouco. */
 async function indiceUnidades(forcar = false) {
@@ -400,17 +420,18 @@ async function resolverNomeOficial(nome) {
  * O filtro de unidade precisa delas para responder pela escola inteira,
  * mesmo antes de a migração de dados rodar.
  */
-async function listarGrafiasUnidade() {
+async function listarGrafiasUnidade(tabela = 'equipamentos') {
   const agora = Date.now();
-  if (cacheGrafiasUnidade.dados && agora - cacheGrafiasUnidade.em < TTL_INDICE_UNIDADES_MS) {
-    return cacheGrafiasUnidade.dados;
+  const cache = cachesGrafiasUnidade[tabela];
+  if (cache.dados && agora - cache.em < TTL_INDICE_UNIDADES_MS) {
+    return cache.dados;
   }
   const BLOCO = 1000;
   const grafias = new Set();
   let offset = 0;
   while (true) {
     const { data, error } = await sheets.supabase
-      .from('equipamentos')
+      .from(tabela)
       .select('unidade')
       .range(offset, offset + BLOCO - 1);
     if (error) throw new Error(`Erro ao ler unidades: ${error.message}`);
@@ -422,7 +443,7 @@ async function listarGrafiasUnidade() {
     offset += BLOCO;
   }
   const resultado = [...grafias];
-  cacheGrafiasUnidade = { em: agora, dados: resultado };
+  cachesGrafiasUnidade[tabela] = { em: agora, dados: resultado };
   return resultado;
 }
 
@@ -1002,7 +1023,7 @@ app.get('/api/catalogo-equipamentos', asyncHandler(async (req, res) => {
   let offset = 0;
   while (true) {
     const { data, error } = await sheets.supabase
-      .from('equipamentos')
+      .from(tabelaDe(req))
       .select('categoria, marca, modelo')
       .neq('status', 'Removido')
       .range(offset, offset + BLOCO - 1);
@@ -1030,10 +1051,10 @@ app.get('/api/equipamentos-da-filial', asyncHandler(async (req, res) => {
     if (!sheets.sessaoTemAcessoAUnidade(session, unidadeFiltro)) {
       throw negado('Você não atende a unidade solicitada.');
     }
-    const grafias = await listarGrafiasUnidade();
+    const grafias = await listarGrafiasUnidade(tabelaDe(req));
     const conjunto = indice.grafiasIguais(unidadeFiltro, grafias);
      const { data, error } = await sheets.supabase
-      .from('equipamentos')
+      .from(tabelaDe(req))
       .select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url')
       .neq('status', 'Removido')
       .in('unidade', conjunto.length ? conjunto : [unidadeFiltro]);
@@ -1045,7 +1066,7 @@ app.get('/api/equipamentos-da-filial', asyncHandler(async (req, res) => {
     return;
   }
 
-  const todos = await getAllEquipamentos();
+  const todos = await getAllEquipamentos(tabelaDe(req));
   const filtrados = todos
     .filter(item => item.status !== 'Removido' && sheets.sessaoTemAcessoAUnidade(session, item.unidade))
     // Sai no nome oficial: o agrupamento do filtro acontece no cliente (a filial
@@ -1063,7 +1084,7 @@ app.get('/api/unidades-resumo', asyncHandler(async (req, res) => {
   // (uma pela grafia oficial, outra pela legada) — e escolher a errada criava
   // mais uma variante no banco. A chave é sempre o nome oficial de `filiais`.
   const [todos, indice, { data: filiais, error: errFiliais }] = await Promise.all([
-    getAllEquipamentos(),
+    getAllEquipamentos(tabelaDe(req)),
     indiceUnidades(),
     sheets.supabase.from('filiais').select('nome').eq('ativo', true),
   ]);
@@ -1125,7 +1146,8 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
   // a unidade pedida. Sem isso, filtrar por "E.E. HAYDEE HIDALGO" esconderia os
   // equipamentos gravados como "Haydee Hidalgo Professora".
   const indice = await indiceUnidades();
-  const grafiasUnidade = unidade ? indice.grafiasIguais(unidade, await listarGrafiasUnidade()) : [];
+  const tabela = tabelaDe(req);
+  const grafiasUnidade = unidade ? indice.grafiasIguais(unidade, await listarGrafiasUnidade(tabela)) : [];
 
   const aplicarFiltros = (q) => {
     let query = q.neq('status', 'Removido');
@@ -1147,8 +1169,8 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
 
   // Página de resultados
   const pageQuery = aplicarFiltros(
-    sheets.supabase.from('equipamentos').select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url', { count: 'exact' })
-  ).order(ordem, { ascending: ascendente }).range(offset, offset + limite - 1);
+    sheets.supabase.from(tabela).select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url', { count: 'exact' })
+  ).order(ordem, { ascending: ascendente }).order('id').range(offset, offset + limite - 1);
 
   const { data, count, error } = await pageQuery;
   if (error) throw new Error(error.message);
@@ -1166,8 +1188,8 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
       // contar, e contar requisição a requisição não fecha: a ordenação é por
       // `modelo`, que se repete milhares de vezes, então o mesmo equipamento volta
       // em duas páginas e outros nunca aparecem.
-      sheets.supabase.from('equipamentos').select('status, unidade, categoria, marca, modelo')
-    ).range(offsetStats, offsetStats + BLOCO - 1);
+      sheets.supabase.from(tabela).select('status, unidade, categoria, marca, modelo')
+    ).order('id').range(offsetStats, offsetStats + BLOCO - 1);
     if (statsError) throw new Error(statsError.message);
     statsRows.push(...(bloco || []));
     if (!bloco || bloco.length < BLOCO) break;
@@ -2039,7 +2061,7 @@ app.get('/api/exportar-csv', asyncHandler(async (req, res) => {
   const token = extrairToken(req);
   const session = await requireSession(token);
 
-  const todos = await getAllEquipamentos();
+  const todos = await getAllEquipamentos(tabelaDe(req));
   const equipamentos = todos.filter(item => item.status !== 'Removido' && sheets.sessaoTemAcessoAUnidade(session, item.unidade));
   const headers = HEADER_MAP.EQUIPAMENTOS;
   const csv = [headers.join(',')];
@@ -2053,7 +2075,7 @@ app.post('/api/exportar-pdf', limiteEscrita, asyncHandler(async (req, res) => {
   const token = extrairToken(req);
   const session = await requireSession(token);
 
-  const todos = await getAllEquipamentos();
+  const todos = await getAllEquipamentos(tabelaDe(req));
   const equipamentos = todos.filter(item => item.status !== 'Removido' && sheets.sessaoTemAcessoAUnidade(session, item.unidade));
 
   const doc = new PDFDocument({
@@ -2177,7 +2199,8 @@ app.get('/health', (req, res) => res.json(standardResponse(true, { status: 'ok',
 // agregados — nenhum patrimônio, série, unidade ou responsável individual.
 // Lê do cache de `getAllEquipamentos()`: abrir a landing não custa egress.
 app.get('/api/publico/resumo-equipamentos', asyncHandler(async (req, res) => {
-  const [todos, indice] = await Promise.all([getAllEquipamentos(), indiceUnidades()]);
+  const tabela = tabelaDe(req);
+  const [todos, indice] = await Promise.all([getAllEquipamentos(tabela), indiceUnidades()]);
   const porStatus = {};
   const porCategoria = {};
   const unidades = new Set();
@@ -2204,7 +2227,7 @@ app.get('/api/publico/resumo-equipamentos', asyncHandler(async (req, res) => {
     porStatus,
     categorias,
     unidades: unidades.size,
-    atualizadoEm: new Date(cacheEquipamentos.em || Date.now()).toISOString(),
+    atualizadoEm: new Date(cachesEquipamentos[tabela].em || Date.now()).toISOString(),
   }));
 }));
 
