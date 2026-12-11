@@ -7,7 +7,7 @@ import { createClient } from '@supabase/supabase-js';
 import PDFDocument from 'pdfkit';
 import 'dotenv/config';
 
-import sheets, { supabase as supabaseAdmin, toCamelCase, toSnakeCase, chaveUnidade, parseFiliais } from './supabaseService.js';
+import sheets, { supabase as supabaseAdmin, supabaseInventario, toCamelCase, toSnakeCase, chaveUnidade, parseFiliais } from './supabaseService.js';
 import {
   securityHeaders, corsOptions, limiteGeral, limiteAuth, limiteEscrita,
   extrairToken, verificarTokenPortal, politicaSenha,
@@ -51,6 +51,13 @@ const FONTE_INVENTARIO = 'inventario';
 const TABELA_POR_FONTE = { sce: 'equipamentos', [FONTE_INVENTARIO]: 'inventario_hardware' };
 const fonteDe = (req) => (String(req.query.fonte || '').trim() === FONTE_INVENTARIO ? FONTE_INVENTARIO : 'sce');
 const tabelaDe = (req) => TABELA_POR_FONTE[fonteDe(req)];
+
+/** Cliente Supabase dono da tabela: o inventário vive em outro projeto. */
+function bancoDe(tabela) {
+  if (tabela !== TABELA_POR_FONTE[FONTE_INVENTARIO]) return sheets.supabase;
+  if (!supabaseInventario) throw new Error('Inventário não configurado (INVENTARIO_SUPABASE_URL / INVENTARIO_SUPABASE_SERVICE_ROLE_KEY).');
+  return supabaseInventario;
+}
 
 app.use((req, res, next) => {
   if (req.method === 'GET' || req.path === '/api/exportar-pdf' || fonteDe(req) !== FONTE_INVENTARIO) return next();
@@ -332,7 +339,7 @@ async function buscarTodosEquipamentos(tabela) {
   const todos = [];
   let offset = 0;
   while (true) {
-    const { data, error } = await sheets.supabase
+    const { data, error } = await bancoDe(tabela)
       .from(tabela)
       .select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url')
       .order('data_cadastro', { ascending: false })
@@ -430,7 +437,7 @@ async function listarGrafiasUnidade(tabela = 'equipamentos') {
   const grafias = new Set();
   let offset = 0;
   while (true) {
-    const { data, error } = await sheets.supabase
+    const { data, error } = await bancoDe(tabela)
       .from(tabela)
       .select('unidade')
       .range(offset, offset + BLOCO - 1);
@@ -1022,7 +1029,7 @@ app.get('/api/catalogo-equipamentos', asyncHandler(async (req, res) => {
 
   let offset = 0;
   while (true) {
-    const { data, error } = await sheets.supabase
+    const { data, error } = await bancoDe(tabelaDe(req))
       .from(tabelaDe(req))
       .select('categoria, marca, modelo')
       .neq('status', 'Removido')
@@ -1053,7 +1060,7 @@ app.get('/api/equipamentos-da-filial', asyncHandler(async (req, res) => {
     }
     const grafias = await listarGrafiasUnidade(tabelaDe(req));
     const conjunto = indice.grafiasIguais(unidadeFiltro, grafias);
-     const { data, error } = await sheets.supabase
+     const { data, error } = await bancoDe(tabelaDe(req))
       .from(tabelaDe(req))
       .select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url')
       .neq('status', 'Removido')
@@ -1169,7 +1176,7 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
 
   // Página de resultados
   const pageQuery = aplicarFiltros(
-    sheets.supabase.from(tabela).select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url', { count: 'exact' })
+    bancoDe(tabela).from(tabela).select('id, unidade, categoria, marca, modelo, patrimonio, numero_serie, status, status_manutencao, vinculado_blue_monitor, numero_chamado_manutencao, responsavel_atual, data_cadastro, data_ultima_atualizacao, cadastrado_por, ultima_alteracao_por, tipo_emprestimo, escola_destino, numero_etiqueta, boletim_ocorrencia_anexo_url', { count: 'exact' })
   ).order(ordem, { ascending: ascendente }).order('id').range(offset, offset + limite - 1);
 
   const { data, count, error } = await pageQuery;
@@ -1188,7 +1195,7 @@ app.get('/api/equipamentos-global', asyncHandler(async (req, res) => {
       // contar, e contar requisição a requisição não fecha: a ordenação é por
       // `modelo`, que se repete milhares de vezes, então o mesmo equipamento volta
       // em duas páginas e outros nunca aparecem.
-      sheets.supabase.from(tabela).select('status, unidade, categoria, marca, modelo')
+      bancoDe(tabela).from(tabela).select('status, unidade, categoria, marca, modelo')
     ).order('id').range(offsetStats, offsetStats + BLOCO - 1);
     if (statsError) throw new Error(statsError.message);
     statsRows.push(...(bloco || []));

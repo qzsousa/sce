@@ -1,6 +1,8 @@
 /**
- * Importa o inventário de TI por escola para `inventario_itens`
- * (rodar antes `inventario-schema.sql` no SQL Editor do Supabase).
+ * Importa o inventário de TI por escola para `inventario_itens` no projeto
+ * Supabase separado do inventário (INVENTARIO_SUPABASE_URL /
+ * INVENTARIO_SUPABASE_SERVICE_ROLE_KEY no .env). Rodar antes
+ * `inventario-schema.sql` no SQL Editor desse projeto.
  *
  * O JSON de entrada é gerado a partir das planilhas de inventário e NÃO
  * fica no repositório (tem série, hostname e e-mail de técnico).
@@ -9,7 +11,12 @@
  * USO:  node inventario-importar.js <caminho/inventario-itens.json>
  */
 import { readFileSync } from 'fs';
-import { supabase } from './supabaseService.js';
+import { supabaseInventario as supabase } from './supabaseService.js';
+
+if (!supabase) {
+  console.error('Configure INVENTARIO_SUPABASE_URL e INVENTARIO_SUPABASE_SERVICE_ROLE_KEY no .env.');
+  process.exit(1);
+}
 
 const STATUS = {
   'disponivel': 'Disponível',

@@ -1,11 +1,12 @@
 -- Inventário de TI por escola (planilhas de inventário da URE), fonte de
 -- leitura alternativa a `equipamentos` (`?fonte=inventario`).
+-- Roda no projeto Supabase SEPARADO do inventário (não no do SCE).
 -- As colunas lidas pelo backend repetem os nomes de `equipamentos`; o resto
 -- guarda a linha da planilha como veio.
 -- RLS ativo e SEM policies: só a service role (backend) lê ou escreve.
 
 CREATE TABLE IF NOT EXISTS inventario_itens (
-  id                           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id                           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   unidade                      TEXT NOT NULL,
   categoria                    TEXT NOT NULL,
   marca                        TEXT NOT NULL DEFAULT '',
@@ -13,8 +14,10 @@ CREATE TABLE IF NOT EXISTS inventario_itens (
   patrimonio                   TEXT,
   numero_serie                 TEXT,
   numero_etiqueta              TEXT,
-  status                       status_equipamento NOT NULL,
-  status_manutencao            status_manutencao,
+  status                       TEXT NOT NULL CHECK (status IN (
+                                 'Disponível', 'Manutenção', 'Emprestado', 'Extraviado',
+                                 'Inservível', 'Em verificação', 'Quebrado', 'Removido')),
+  status_manutencao            TEXT,
   vinculado_blue_monitor       TEXT NOT NULL DEFAULT 'Não',
   numero_chamado_manutencao    TEXT,
   responsavel_atual            TEXT,
@@ -22,7 +25,7 @@ CREATE TABLE IF NOT EXISTS inventario_itens (
   data_ultima_atualizacao      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   cadastrado_por               TEXT NOT NULL DEFAULT 'inventario',
   ultima_alteracao_por         TEXT,
-  tipo_emprestimo              tipo_emprestimo,
+  tipo_emprestimo              TEXT,
   escola_destino               TEXT,
   boletim_ocorrencia_anexo_url TEXT,
 
@@ -49,6 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_inventario_itens_unidade ON inventario_itens(unid
 CREATE INDEX IF NOT EXISTS idx_inventario_itens_status ON inventario_itens(status);
 CREATE INDEX IF NOT EXISTS idx_inventario_itens_categoria ON inventario_itens(categoria);
 CREATE INDEX IF NOT EXISTS idx_inventario_itens_cie ON inventario_itens(cie);
+CREATE INDEX IF NOT EXISTS idx_inventario_itens_aba ON inventario_itens(aba);
 
 ALTER TABLE inventario_itens ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON inventario_itens FROM anon, authenticated;
