@@ -44,8 +44,14 @@ if (!arquivo) {
 }
 const itens = JSON.parse(readFileSync(arquivo, 'utf8').replace(/^﻿/, ''));
 
+// Linha de hardware sem categoria, marca, modelo nem descrição não identifica
+// equipamento nenhum: entraria no portal só como "Sem categoria".
+const semIdentificacao = (i) =>
+  i.aba === 'Equipamentos de Hardware' && !texto(i.categoria) && !texto(i.marca) && !texto(i.modelo) && !texto(i.descricao);
+const ignoradas = itens.filter(semIdentificacao);
+
 const semStatus = new Set();
-const linhas = itens.map((i) => {
+const linhas = itens.filter((i) => !semIdentificacao(i)).map((i) => {
   const status = STATUS[chave(i.status_inventario)];
   if (!status) semStatus.add(i.status_inventario);
   if (!i.unidade) throw new Error(`Item sem unidade: ${i.arquivo_origem} linha ${i.linha_origem}`);
@@ -92,3 +98,4 @@ for (let i = 0; i < linhas.length; i += BLOCO) {
 const { count, error: errContar } = await supabase.from('inventario_itens').select('id', { count: 'exact', head: true });
 if (errContar) throw new Error(errContar.message);
 console.log(`\nImportados: ${count} de ${linhas.length} itens, ${new Set(linhas.map((l) => l.unidade)).size} unidades.`);
+for (const i of ignoradas) console.log(`Ignorada (sem identificação): ${i.arquivo_origem} linha ${i.linha_origem}`);
