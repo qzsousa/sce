@@ -108,10 +108,10 @@ CREATE TABLE equipamentos (
 
 -- Índices únicos parciais (sintaxe correta: CREATE UNIQUE INDEX ... WHERE)
 CREATE UNIQUE INDEX idx_equipamentos_patrimonio_unique 
-  ON equipamentos(patrimonio) WHERE patrimonio IS NOT NULL;
+  ON equipamentos(patrimonio) WHERE patrimonio IS NOT NULL AND status <> 'Removido';
 
 CREATE UNIQUE INDEX idx_equipamentos_numero_serie_unique 
-  ON equipamentos(numero_serie) WHERE numero_serie IS NOT NULL;
+  ON equipamentos(numero_serie) WHERE numero_serie IS NOT NULL AND status <> 'Removido';
 
 -- Índices normais
 CREATE INDEX idx_equipamentos_unidade ON equipamentos(unidade);

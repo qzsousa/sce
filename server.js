@@ -1296,6 +1296,23 @@ async function alertarUnidadeNaoCatalogada(unidade, quem) {
   return parecidos;
 }
 
+/**
+ * Traduz a violação dos índices únicos de `equipamentos` (Postgres 23505) para
+ * uma mensagem ao usuário; `null` para qualquer outro erro.
+ *
+ * A checagem em memória ignora itens "Removido", mas o banco pode recusar mesmo
+ * assim (índice antigo, que inclui os removidos, ou dois cadastros simultâneos).
+ */
+function mensagemDuplicidade(error) {
+  if (error?.code !== '23505') return null;
+  const texto = `${error.message || ''} ${error.details || ''}`;
+  let campo = null;
+  if (texto.includes('numero_serie')) campo = 'número de série';
+  else if (texto.includes('patrimonio')) campo = 'patrimônio';
+  if (!campo) return null;
+  return `Já existe um equipamento com este ${campo}, possivelmente um item removido. Confira o ${campo} ou fale com a Matriz.`;
+}
+
 app.post('/api/create-equipamento', limiteEscrita, asyncHandler(async (req, res) => {
   const token = extrairToken(req);
   const session = await requireSession(token);
@@ -1363,7 +1380,14 @@ app.post('/api/create-equipamento', limiteEscrita, asyncHandler(async (req, res)
     return null;
   });
 
-  await sheets.appendRow('Equipamentos', linha);
+  try {
+    await sheets.appendRow('Equipamentos', linha);
+  } catch (e) {
+    const duplicado = mensagemDuplicidade(e.cause);
+    if (!duplicado) throw e;
+    console.warn(`[create-equipamento] ${e.message}`);
+    return res.json(standardResponse(false, null, duplicado));
+  }
   invalidarCacheEquipamentos();
   await registrarHistorico(id, 'criação', '', 'Equipamento cadastrado', session.email);
   await registrarAuditoria('createEquipamento', session.email, { id, unidade });
@@ -1480,7 +1504,10 @@ app.post('/api/update-equipamento', limiteEscrita, asyncHandler(async (req, res)
   const updates = {};
   const historico = [];
 
-  for (const [campo, valorNovo] of Object.entries(camposAlterados)) {
+  for (const [campo, valor] of Object.entries(camposAlterados)) {
+    // Campos-chave: vazio vira NULL para não colidir no índice único (como no cadastro).
+    const ehChave = campo === 'numeroSerie' || campo === 'patrimonio';
+    const valorNovo = ehChave ? (String(valor ?? '').trim() || null) : valor;
     const valorAntigo = equipAtual[campo];
     if (String(valorAntigo) === String(valorNovo)) continue;
     updates[campo] = valorNovo;
@@ -1498,7 +1525,12 @@ app.post('/api/update-equipamento', limiteEscrita, asyncHandler(async (req, res)
       .from('equipamentos')
       .update(toSnakeCase(updates))
       .eq('id', id);
-    if (error) throw new Error(`Erro ao atualizar equipamento: ${error.message}`);
+    if (error) {
+      const duplicado = mensagemDuplicidade(error);
+      if (!duplicado) throw new Error(`Erro ao atualizar equipamento: ${error.message}`);
+      console.warn(`[update-equipamento] ${error.message}`);
+      return res.json(standardResponse(false, null, duplicado));
+    }
     invalidarCacheEquipamentos();
   }
 

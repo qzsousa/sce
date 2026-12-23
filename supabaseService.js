@@ -94,7 +94,8 @@ export async function appendRow(tableName, rowValues) {
     .from(TABLES[tableName] || tableName.toLowerCase())
     .insert(snakeObj);
 
-  if (error) throw new Error(`Erro ao inserir em ${tableName}: ${error.message}`);
+  // `cause` preserva o código do Postgres (ex.: 23505) para quem chama.
+  if (error) throw new Error(`Erro ao inserir em ${tableName}: ${error.message}`, { cause: error });
   return null;
 }
 
